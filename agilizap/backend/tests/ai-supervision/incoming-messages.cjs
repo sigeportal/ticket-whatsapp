@@ -149,6 +149,17 @@ function harness({ voice = 'texto', aiError = false, userId = null } = {}) {
       }, h.wbot, 1);
       assert.equal(h.ticket.lastClientMessageAt, clientTs, 'fromMe message must not overwrite lastClientMessageAt');
       assert.equal(h.calls.errors.length, 0);
+    }],
+    ['Redis cacheLayer failure does not block incoming message handling', async () => {
+      const h = harness();
+      h.context.cacheLayer = {
+        get: async () => { throw new Error('Redis connection refused'); },
+        set: async () => { throw new Error('Redis connection refused'); }
+      };
+      await h.context.handleMessage(h.message({ conversation: 'Preciso de ajuda mesmo sem Redis' }), h.wbot, 1);
+      assert.equal(h.calls.ai.length, 1);
+      assert.equal(h.calls.sent.length, 1);
+      assert.equal(h.calls.errors.length, 0);
     }]
   ];
   let failed = 0;

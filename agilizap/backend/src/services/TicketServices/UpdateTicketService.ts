@@ -63,9 +63,6 @@ const UpdateTicketService = async ({
     let { queueId, userId, whatsappId, lastMessage = null } = ticketData;
     let chatbot: boolean | null = ticketData.chatbot || false;
     let queueOptionId: number | null = ticketData.queueOptionId || null;
-    let promptId: number | null = ticketData.promptId || null;
-    let useIntegration: boolean | null = ticketData.useIntegration || false;
-    let integrationId: number | null = ticketData.integrationId || null;
 
     console.log("ticketData", ticketData);
 
@@ -301,9 +298,22 @@ const UpdateTicketService = async ({
       lastMessage: lastMessage !== null ? lastMessage : ticket.lastMessage
     };
 
+    if (ticketData.promptId !== undefined) {
+      updatePayload.promptId = ticketData.promptId;
+    }
+    if (ticketData.useIntegration !== undefined) {
+      updatePayload.useIntegration = ticketData.useIntegration;
+    }
+    if (ticketData.integrationId !== undefined) {
+      updatePayload.integrationId = ticketData.integrationId;
+    }
+
     if (status === "closed") {
       updatePayload.closedAt = ticket.closedAt || new Date();
       updatePayload.currentWaitEpisodeId = null;
+      updatePayload.promptId = null;
+      updatePayload.useIntegration = false;
+      updatePayload.integrationId = null;
       try {
         const { resolveQueueWaitAlert } = await import("./QueueWaitAlertService");
         await resolveQueueWaitAlert(ticket.id, requestUserId || ticket.userId);

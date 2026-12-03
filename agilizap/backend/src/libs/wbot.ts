@@ -3,6 +3,7 @@ import makeWASocket, {
   WASocket,
   DisconnectReason,
   fetchLatestBaileysVersion,
+  fetchLatestWaWebVersion,
   makeCacheableSignalKeyStore,
   isJidBroadcast,
   jidNormalizedUser,
@@ -73,6 +74,17 @@ export const getCachedBaileysVersion = async (): Promise<{
     const ttl = cachedWaVersion.isLatest ? WA_VERSION_CACHE_TTL_MS : WA_VERSION_FALLBACK_RETRY_MS;
     if (now - cachedWaVersion.fetchedAt < ttl) {
       return { version: cachedWaVersion.version, isLatest: cachedWaVersion.isLatest };
+    }
+  }
+  if (typeof fetchLatestWaWebVersion === "function") {
+    try {
+      const waWeb = await fetchLatestWaWebVersion({ timeout: 10_000 });
+      if (waWeb.isLatest) {
+        cachedWaVersion = { version: waWeb.version, isLatest: true, fetchedAt: now };
+        return { version: waWeb.version, isLatest: true };
+      }
+    } catch (err) {
+      logger.warn(`fetchLatestWaWebVersion failed, falling back to Baileys default: ${err}`);
     }
   }
   const { version, isLatest } = await fetchLatestBaileysVersion({ timeout: 10_000 });
@@ -307,6 +319,7 @@ const scheduleReconnect = async (
     logger.info(`WhatsApp #${id}: scheduling reconnect in ${delay}ms (reason: ${reason}).`);
   }
 
+  let statusUpdated = true;
   const statusUpdate = updateConnectionStatus(whatsapp, status, {
     disconnectReason: isSlowRetry ? "PERSISTENT_NETWORK_FAILURE" : String(reason),
     actionRequired: isSlowRetry
@@ -314,6 +327,7 @@ const scheduleReconnect = async (
       : "Reconectando automaticamente...",
     lastDisconnectedAt: new Date()
   }).catch(err => {
+    statusUpdated = false;
     logger.error(`Could not update reconnect status for WhatsApp #${id}: ${err}`);
   });
 
@@ -329,7 +343,9 @@ const scheduleReconnect = async (
       );
       if (reconnectTimeoutMap.get(id) !== timeout) return;
       reconnectTimeoutMap.delete(id);
-      if (!currentWapp || !["RECONNECTING", "RECONNECT_PAUSED"].includes(currentWapp.status)) return;
+      if (!currentWapp) return;
+      if (currentWapp.status === "DISCONNECTED") return;
+      if (statusUpdated && !["RECONNECTING", "RECONNECT_PAUSED"].includes(currentWapp.status)) return;
       logger.info(`WhatsApp #${id}: reconnect attempt ${attempt} (${status}, reason: ${reason}).`);
       await StartWhatsAppSession(currentWapp, currentWapp.companyId, true);
     } catch (err) {
@@ -630,6 +646,11 @@ export const initWASocket = async (
                 }
               );
               return;
+            }
+
+            if (statusCode === 405) {
+              logger.warn(`[Socket #${id} - ${name}] Received 405 (WA Web version possibly rejected). Clearing cached WA version for next reconnect.`);
+              clearBaileysVersionCache();
             }
 
             // Baileys also reports 500 for unrecognized stream errors.

@@ -87,23 +87,31 @@ const WhatsAppModal = ({ open, onClose, whatsAppId }) => {
   const [selectedPrompt, setSelectedPrompt] = useState(null);
   const [prompts, setPrompts] = useState([]);
   
-    useEffect(() => {
+  useEffect(() => {
     const fetchSession = async () => {
-      if (!whatsAppId) return;
+      if (!open) return;
+      if (!whatsAppId) {
+        setWhatsApp(initialState);
+        setSelectedQueueIds([]);
+        setSelectedQueueId(null);
+        setSelectedPrompt(null);
+        return;
+      }
 
       try {
         const { data } = await api.get(`whatsapp/${whatsAppId}?session=0`);
         setWhatsApp(data);
 
-        const whatsQueueIds = data.queues?.map((queue) => queue.id);
+        const whatsQueueIds = data.queues?.map((queue) => queue.id) || [];
         setSelectedQueueIds(whatsQueueIds);
-		setSelectedQueueId(data.transferQueueId);
+        setSelectedQueueId(data.transferQueueId || null);
+        setSelectedPrompt(data.promptId || null);
       } catch (err) {
         toastError(err);
       }
     };
     fetchSession();
-  }, [whatsAppId]);
+  }, [whatsAppId, open]);
 
   useEffect(() => {
     (async () => {
@@ -154,15 +162,19 @@ const whatsappData = {
   };
 
   const handleChangePrompt = (e) => {
-    setSelectedPrompt(e.target.value);
-    setSelectedQueueIds([]);
+    const value = e.target.value || null;
+    setSelectedPrompt(value);
+    if (value) {
+      setSelectedQueueIds([]);
+    }
   };
 
   const handleClose = () => {
     onClose();
     setWhatsApp(initialState);
-	  setSelectedQueueId(null);
+    setSelectedQueueId(null);
     setSelectedQueueIds([]);
+    setSelectedPrompt(null);
   };
 
   return (
@@ -342,6 +354,7 @@ const whatsappData = {
                       getContentAnchorEl: null,
                     }}
                   >
+                    <MenuItem value="">{i18n.t("queueModal.form.noPrompt") || "Sem prompt"}</MenuItem>
                     {prompts.map((prompt) => (
                       <MenuItem
                         key={prompt.id}

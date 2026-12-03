@@ -53,11 +53,17 @@ const QrcodeModal = ({ open, onClose, whatsAppId }) => {
     const socket = socketManager.getSocket(companyId);
 
     const handleSessionUpdate = (data) => {
-      if (data.action === "update" && data.session.id === whatsAppId) {
-        setQrCode(data.session.qrcode || "");
+      if (data.action !== "update" || data.session?.id !== whatsAppId) {
+        return;
       }
 
-      if (data.action === "update" && data.session.qrcode === "") {
+      setQrCode(data.session.qrcode || "");
+
+      const shouldClose =
+        data.session.status === "CONNECTED" ||
+        (data.session.status === "DISCONNECTED" && !data.session.qrcode);
+
+      if (shouldClose) {
         onClose();
       }
     };

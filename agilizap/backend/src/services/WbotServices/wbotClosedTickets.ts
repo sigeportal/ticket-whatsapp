@@ -16,6 +16,16 @@ export const ClosedAllOpenTickets = async (companyId: number): Promise<void> => 
 
   // @ts-ignore: Unreachable code error
   const closeTicket = async (ticket: any, currentStatus: any, body: any) => {
+    const aiCleanup = {
+      chatbot: false,
+      queueOptionId: null,
+      promptId: null,
+      integrationId: null,
+      useIntegration: false,
+      typebotStatus: false,
+      typebotSessionId: null,
+    };
+
     if (currentStatus === 'nps') {
 
       await ticket.update({
@@ -25,7 +35,8 @@ export const ClosedAllOpenTickets = async (companyId: number): Promise<void> => 
         unreadMessages: 0,
         amountUsedBotQueues: 0,
         closedAt: new Date(),
-        currentWaitEpisodeId: null
+        currentWaitEpisodeId: null,
+        ...aiCleanup
       });
 
     } else if (currentStatus === 'open') {
@@ -37,7 +48,8 @@ export const ClosedAllOpenTickets = async (companyId: number): Promise<void> => 
         unreadMessages: 0,
         amountUsedBotQueues: 0,
         closedAt: new Date(),
-        currentWaitEpisodeId: null
+        currentWaitEpisodeId: null,
+        ...aiCleanup
       });
 
     } else {
@@ -48,7 +60,8 @@ export const ClosedAllOpenTickets = async (companyId: number): Promise<void> => 
         unreadMessages: 0,
         amountUsedBotQueues: 0,
         closedAt: new Date(),
-        currentWaitEpisodeId: null
+        currentWaitEpisodeId: null,
+        ...aiCleanup
       });
     }
   };

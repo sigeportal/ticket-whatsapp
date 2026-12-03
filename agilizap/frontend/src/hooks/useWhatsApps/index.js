@@ -29,11 +29,18 @@ const reducer = (state, action) => {
     const whatsAppIndex = state.findIndex((s) => s.id === whatsApp.id);
 
     if (whatsAppIndex !== -1) {
-      state[whatsAppIndex].status = whatsApp.status;
-      state[whatsAppIndex].updatedAt = whatsApp.updatedAt;
-      state[whatsAppIndex].qrcode = whatsApp.qrcode;
-      state[whatsAppIndex].retries = whatsApp.retries;
-      return [...state];
+      const current = state[whatsAppIndex];
+      const updated = {
+        ...current,
+        status: whatsApp.status,
+        updatedAt: whatsApp.updatedAt,
+        qrcode: whatsApp.qrcode,
+        retries: whatsApp.retries,
+        ...(whatsApp.number !== undefined ? { number: whatsApp.number } : {}),
+        ...(whatsApp.disconnectReason !== undefined ? { disconnectReason: whatsApp.disconnectReason } : {}),
+        ...(whatsApp.actionRequired !== undefined ? { actionRequired: whatsApp.actionRequired } : {}),
+      };
+      return state.map((item, idx) => (idx === whatsAppIndex ? updated : item));
     } else {
       return [...state];
     }

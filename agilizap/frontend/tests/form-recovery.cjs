@@ -90,5 +90,61 @@ const initializer = (file, name) => {
     assert.equal(await schema.isValid(value), true);
     checks++;
   }
-  console.log(`PASS ${checks} checks: save recovery, awaited upload and password policy`);
+
+  // WhatsAppModal: loads data.promptId, resets selectedPrompt on close, includes "Sem prompt" option
+  {
+    const wappModalSrc = fs.readFileSync(path.join(root, 'components/WhatsAppModal/index.js'), 'utf8');
+    assert.ok(wappModalSrc.includes('setSelectedPrompt(data.promptId || null)'), 'WhatsAppModal must load data.promptId into selectedPrompt');
+    assert.ok(/handleClose[\s\S]*?setSelectedPrompt\(null\)/.test(wappModalSrc), 'WhatsAppModal.handleClose must reset selectedPrompt');
+    assert.ok(wappModalSrc.includes('<MenuItem value="">'), 'WhatsAppModal must provide an empty "Sem prompt" MenuItem');
+    checks += 3;
+  }
+
+  // QueueModal: resets selectedPrompt on close and cleanup
+  {
+    const queueModalSrc = fs.readFileSync(path.join(root, 'components/QueueModal/index.js'), 'utf8');
+    assert.ok(/handleClose[\s\S]*?setSelectedPrompt\(null\)/.test(queueModalSrc), 'QueueModal.handleClose must reset selectedPrompt');
+    assert.ok(/return \(\) => \{[\s\S]*?setSelectedPrompt\(null\)/.test(queueModalSrc), 'QueueModal useEffect cleanup must reset selectedPrompt');
+    checks += 2;
+  }
+
+  // QrcodeModal: ignores other whatsAppIds, stays open on OPENING (qrcode: ""), closes on CONNECTED
+  {
+    const qrSrc = fs.readFileSync(path.join(root, 'components/QrcodeModal/index.js'), 'utf8');
+    const qrSourceAst = ts.createSourceFile('QrcodeModal.js', qrSrc, ts.ScriptTarget.Latest, true, ts.ScriptKind.JSX);
+    let onEffectBody = null;
+    const findHandler = node => {
+      if (ts.isVariableDeclaration(node) && node.name.getText(qrSourceAst) === 'handleSessionUpdate' && node.initializer) {
+        onEffectBody = node.initializer.getText(qrSourceAst);
+      }
+      ts.forEachChild(node, findHandler);
+    };
+    findHandler(qrSourceAst);
+    assert.ok(onEffectBody, 'QrcodeModal handleSessionUpdate must exist');
+
+    let qrValue = 'initial-qr';
+    let closedCount = 0;
+    const qrHandler = vm.runInNewContext(`(${onEffectBody})`, {
+      whatsAppId: 10,
+      setQrCode: val => { qrValue = val; },
+      onClose: () => { closedCount++; }
+    });
+
+    // Event for another connection must be ignored
+    qrHandler({ action: 'update', session: { id: 99, status: 'CONNECTED', qrcode: '' } });
+    assert.equal(qrValue, 'initial-qr');
+    assert.equal(closedCount, 0);
+
+    // OPENING clears qrcode temporarily without closing modal
+    qrHandler({ action: 'update', session: { id: 10, status: 'OPENING', qrcode: '' } });
+    assert.equal(qrValue, '');
+    assert.equal(closedCount, 0);
+
+    // CONNECTED closes modal
+    qrHandler({ action: 'update', session: { id: 10, status: 'CONNECTED', qrcode: '' } });
+    assert.equal(closedCount, 1);
+    checks += 3;
+  }
+
+  console.log(`PASS ${checks} checks: save recovery, awaited upload, password policy, and WhatsApp/Queue/QR modals`);
 })().catch(error => { console.error(error); process.exitCode = 1; });
