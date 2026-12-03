@@ -6,6 +6,8 @@ import ListPromptsService from "../services/PromptServices/ListPromptsService";
 import ShowPromptService from "../services/PromptServices/ShowPromptService";
 import UpdatePromptService from "../services/PromptServices/UpdatePromptService";
 import Whatsapp from "../models/Whatsapp";
+import Queue from "../models/Queue";
+import Ticket from "../models/Ticket";
 import { verify } from "jsonwebtoken";
 import authConfig from "../config/auth";
 
@@ -90,6 +92,12 @@ export const remove = async (
     const { count } = await Whatsapp.findAndCountAll({ where: { promptId: +promptId, companyId } });
 
     if (count > 0) return res.status(200).json({ message: "Não foi possível excluir! Verifique se este prompt está sendo usado nas conexões Whatsapp!" });
+
+    await Queue.update({ promptId: null }, { where: { promptId: +promptId, companyId } });
+    await Ticket.update(
+      { promptId: null, useIntegration: false },
+      { where: { promptId: +promptId, companyId } }
+    );
 
     await DeletePromptService(promptId, companyId);
 

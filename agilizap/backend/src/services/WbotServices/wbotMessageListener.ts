@@ -1137,7 +1137,11 @@ const verifyQueue = async (
       }
     });
 
-    if (greetingMessage.length > 1 && sendGreetingMessageOneQueues?.value === "enabled") {
+    if (
+      greetingMessage?.length > 1 &&
+      sendGreetingMessageOneQueues?.value === "enabled" &&
+      isNil(queues[0]?.promptId)
+    ) {
       const body = formatBody(`${greetingMessage}`, contact);
 
       console.log('body2', body)
@@ -1178,17 +1182,28 @@ const verifyQueue = async (
       !ticket.isGroup &&
       !isNil(queues[0]?.promptId)
     ) {
+      await UpdateTicketService({
+        ticketData: {
+          queueId: firstQueue.id,
+          chatbot: false,
+          status: "pending",
+          useIntegration: true,
+          promptId: queues[0].promptId
+        },
+        ticketId: ticket.id,
+        companyId: ticket.companyId,
+      });
 
+      ticket.queueId = firstQueue.id;
+      ticket.chatbot = false;
+      ticket.useIntegration = true;
+      ticket.promptId = queues[0].promptId;
 
+      clearContactBotState(contact.number);
 
       await handleOpenAi(msg, wbot, ticket, contact, mediaSent);
 
-
-      await ticket.update({
-        useIntegration: true,
-        promptId: queues[0]?.promptId
-      })
-      // return;
+      return;
     }
 
     await UpdateTicketService({
@@ -1342,14 +1357,15 @@ const verifyQueue = async (
         !ticket.isGroup &&
         !isNil(choosenQueue?.promptId)
       ) {
-        await handleOpenAi(msg, wbot, ticket, contact, mediaSent);
-
-
         await ticket.update({
           useIntegration: true,
-          promptId: choosenQueue?.promptId
-        })
-        // return;
+          promptId: choosenQueue.promptId,
+          chatbot: false
+        });
+
+        await handleOpenAi(msg, wbot, ticket, contact, mediaSent);
+
+        return;
       }
 
       const body = formatBody(`\u200e${choosenQueue.greetingMessage}`, ticket.contact
@@ -1402,7 +1418,8 @@ const verifyQueue = async (
       chatbotAt: null
     })
 
-    if (buttonActive.value === "text") {
+    const chatBotType = buttonActive?.value || "text";
+    if (chatBotType === "text") {
       return botText();
     }
 
@@ -1711,15 +1728,17 @@ const handleChartbot = async (ticket: Ticket, msg: WAMessage, wbot: Session, don
     //   return botList();
     // };
 
-    if (buttonActive.value === "button" && QueueOption.length <= 4) {
+    const chatBotType = buttonActive?.value || "text";
+
+    if (chatBotType === "button" && QueueOption.length <= 4) {
       return botButton();
     }
 
-    if (buttonActive.value === "text") {
+    if (chatBotType === "text") {
       return botText();
     }
 
-    if (buttonActive.value === "button" && QueueOption.length > 4) {
+    if (chatBotType === "button" && QueueOption.length > 4) {
       return botText();
     }
   } else if (!isNil(queue) && !isNil(ticket.queueOptionId)) {
@@ -1870,19 +1889,21 @@ const handleChartbot = async (ticket: Ticket, msg: WAMessage, wbot: Session, don
         }
       };
 
-      if (buttonActive.value === "list") {
+      const chatBotType = buttonActive?.value || "text";
+
+      if (chatBotType === "list") {
         return botList();
       };
 
-      if (buttonActive.value === "button" && QueueOption.length <= 4) {
+      if (chatBotType === "button" && QueueOption.length <= 4) {
         return botButton();
       }
 
-      if (buttonActive.value === "text") {
+      if (chatBotType === "text") {
         return botText();
       }
 
-      if (buttonActive.value === "button" && QueueOption.length > 4) {
+      if (chatBotType === "button" && QueueOption.length > 4) {
         return botText();
       }
     }
@@ -1983,16 +2004,20 @@ const handleMessage = async (
 
     let unreadMessages = 0;
 
-
-    if (msg.key.fromMe) {
-      await cacheLayer.set(`contacts:${contact.id}:unreads`, "0");
-    } else {
-      const unreads = await cacheLayer.get(`contacts:${contact.id}:unreads`);
-      unreadMessages = +unreads + 1;
-      await cacheLayer.set(
-        `contacts:${contact.id}:unreads`,
-        `${unreadMessages}`
-      );
+    try {
+      if (msg.key.fromMe) {
+        await cacheLayer.set(`contacts:${contact.id}:unreads`, "0");
+      } else {
+        const unreads = await cacheLayer.get(`contacts:${contact.id}:unreads`);
+        unreadMessages = +(unreads || 0) + 1;
+        await cacheLayer.set(
+          `contacts:${contact.id}:unreads`,
+          `${unreadMessages}`
+        );
+      }
+    } catch (cacheErr) {
+      logger.warn(`[wbotMessageListener] Falha ao atualizar cache de não lidas: ${cacheErr}`);
+      unreadMessages = msg.key.fromMe ? 0 : 1;
     }
 
     const lastMessage = await Message.findOne({
@@ -2477,7 +2502,13 @@ const wbotMessageListener = async (wbot: Session, companyId: number): Promise<vo
   try {
     wbot.ev.on("messages.upsert", async (messageUpsert: ImessageUpsert) => {
       try {
-        const messages = (messageUpsert?.messages || [])
+        const rawMessages = messageUpsert?.messages || [];
+        for (const rawMsg of rawMessages) {
+          if (rawMsg?.messageStubType === WAMessageStubType.CIPHERTEXT) {
+            logger.warn(`[Socket #${wbot.id}] Mensagem CIPHERTEXT descartada (falha de descriptografia Signal) id=${rawMsg.key?.id} remoteJid=${rawMsg.key?.remoteJid}`);
+          }
+        }
+        const messages = rawMessages
           .filter(filterMessages)
           .map(msg => msg);
 

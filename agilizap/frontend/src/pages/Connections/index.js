@@ -989,14 +989,26 @@ const Connections = () => {
 				yes={() => (
 					<>
 						{whatsApp.status === "qrcode" && (
-							<Button
-								variant="contained"
-								className={classes.btnQrCodeAction}
-								startIcon={<CropFree />}
-								onClick={() => handleOpenQrModal(whatsApp)}
-							>
-								{i18n.t("connections.buttons.qrcode") || "LER QR CODE"}
-							</Button>
+							<div className={classes.cardActionsGrid}>
+								<Button
+									variant="contained"
+									className={classes.btnQrCodeAction}
+									style={{ flex: 2 }}
+									startIcon={<CropFree />}
+									onClick={() => handleOpenQrModal(whatsApp)}
+								>
+									{i18n.t("connections.buttons.qrcode") || "LER QR CODE"}
+								</Button>
+								<Button
+									size="small"
+									variant="outlined"
+									className={classes.btnActionNewQr}
+									startIcon={<RotateLeft />}
+									onClick={() => handleRequestNewQrCode(whatsApp.id)}
+								>
+									{i18n.t("connections.buttons.newQr") || "Novo QR"}
+								</Button>
+							</div>
 						)}
 
 						{["DISCONNECTED", "RECONNECT_PAUSED"].includes(whatsApp.status) && (
@@ -1022,7 +1034,7 @@ const Connections = () => {
 							</div>
 						)}
 
-						{["CONNECTED", "RECONNECTING"].includes(whatsApp.status) && (
+						{whatsApp.status === "CONNECTED" && (
 							<div className={classes.cardActionsGrid}>
 								<Button
 									size="small"
@@ -1036,16 +1048,27 @@ const Connections = () => {
 							</div>
 						)}
 
-						{whatsApp.status === "OPENING" && (
-							<Button
-								size="small"
-								variant="outlined"
-								disabled
-								className={classes.btnActionConnecting}
-								startIcon={<CircularProgress size={14} />}
-							>
-								{i18n.t("connections.buttons.connecting") || "Conectando..."}
-							</Button>
+						{["OPENING", "RECONNECTING"].includes(whatsApp.status) && (
+							<div className={classes.cardActionsGrid}>
+								<Button
+									size="small"
+									variant="outlined"
+									className={classes.btnActionNewQr}
+									startIcon={<CropFree />}
+									onClick={() => handleRequestNewQrCode(whatsApp.id)}
+								>
+									{i18n.t("connections.buttons.newQr") || "Novo QR"}
+								</Button>
+								<Button
+									size="small"
+									variant="outlined"
+									className={classes.btnActionDisconnect}
+									startIcon={<PowerSettingsNew />}
+									onClick={() => handleDisconnectWhatsApp(whatsApp.id)}
+								>
+									{i18n.t("connections.buttons.disconnect") || "Desconectar"}
+								</Button>
+							</div>
 						)}
 
 						{(whatsApp.status === "TIMEOUT" || whatsApp.status === "PAIRING") && (
@@ -1379,6 +1402,20 @@ const Connections = () => {
 											<div>{renderStatusBadge(whatsApp.status, whatsApp.actionRequired)}</div>
 											<div>{renderBatteryInfo(whatsApp)}</div>
 										</div>
+
+										{whatsApp.status !== "CONNECTED" && whatsApp.actionRequired && (
+											<Typography
+												variant="caption"
+												style={{
+													color: "var(--ink-secondary)",
+													fontSize: "0.74rem",
+													lineHeight: 1.35,
+													display: "block",
+												}}
+											>
+												{whatsApp.actionRequired}
+											</Typography>
+										)}
 
 										{whatsApp.queues && whatsApp.queues.length > 0 && (
 											<div className={classes.queuesContainer}>

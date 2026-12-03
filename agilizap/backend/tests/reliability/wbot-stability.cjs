@@ -541,8 +541,65 @@ const flush = () => new Promise(resolve => setTimeout(resolve, 60));
   assert.equal(lastSignalKeyStoreLogger?.level, 'error', 'makeCacheableSignalKeyStore must use loggerBaileys');
   console.log('PASS 13. Hardened makeWASocket options, shared caches, and cached WA version verified');
 
+  // 14. 405 clears WA version cache so next reconnect fetches a fresh version
+  await withCapturedTimers(async ({ flushNext, runNextByDelay }) => {
+    clearBaileysVersionCache();
+    fetchVersionCalls = 0;
+    delegateStartToInit = true;
+    mockWhatsappRow.status = 'CONNECTED';
+    const s = await initWASocket(mockWhatsappRow, false);
+    assert.equal(fetchVersionCalls, 1);
+
+    s.ev.emit('connection.update', { connection: 'close', lastDisconnect: { error: { output: { statusCode: 405 } } } });
+    await flushNext();
+    assert.equal(mockWhatsappRow.status, 'RECONNECTING');
+    await runNextByDelay(t => t.delay < 65000);
+    assert.equal(fetchVersionCalls, 2, '405 must clear cached WA version before next reconnect');
+    await removeWbot(1, false);
+  });
+  console.log('PASS 14. 405 clears cached WA version before next reconnect');
+
+  // 15. Transient DB error during scheduleReconnect does not abort reconnect, while DISCONNECTED cancels it
+  await withCapturedTimers(async ({ flushNext, runNextByDelay }) => {
+    delegateStartToInit = false;
+    startSessionCalls = [];
+    let failNextUpdate = true;
+    const origUpdate = mockWhatsappRow.update;
+    mockWhatsappRow.update = async patch => {
+      if (failNextUpdate && patch.status === 'RECONNECTING') {
+        failNextUpdate = false;
+        throw new Error('DB temporarily unavailable');
+      }
+      return origUpdate(patch);
+    };
+
+    try {
+      mockWhatsappRow.status = 'CONNECTED';
+      const s1 = await initWASocket(mockWhatsappRow, false);
+      s1.ev.emit('connection.update', { connection: 'close', lastDisconnect: { error: { output: { statusCode: 408 } } } });
+      await flushNext();
+      await runNextByDelay(t => t.delay < 65000);
+      assert.equal(startSessionCalls.length, 1, 'Transient DB failure in scheduleReconnect must not abort reconnect');
+      await removeWbot(1, false);
+
+      // Manual DISCONNECTED must still cancel pending reconnect
+      startSessionCalls = [];
+      mockWhatsappRow.status = 'CONNECTED';
+      const s2 = await initWASocket(mockWhatsappRow, false);
+      s2.ev.emit('connection.update', { connection: 'close', lastDisconnect: { error: { output: { statusCode: 408 } } } });
+      await flushNext();
+      mockWhatsappRow.status = 'DISCONNECTED';
+      await runNextByDelay(t => t.delay < 65000);
+      assert.equal(startSessionCalls.length, 0, 'DISCONNECTED status must cancel pending reconnect');
+      await removeWbot(1, false);
+    } finally {
+      mockWhatsappRow.update = origUpdate;
+    }
+  });
+  console.log('PASS 15. scheduleReconnect survives transient status update failure and respects DISCONNECTED');
+
   assert.equal(unhandledRejections.length, 0);
-  console.log('RESULT 13/13 passed; zero unhandledRejections');
+  console.log('RESULT 15/15 passed; zero unhandledRejections');
   process.exit(0);
 })().catch(err => {
   console.error('FAIL in wbot-stability test:', err);

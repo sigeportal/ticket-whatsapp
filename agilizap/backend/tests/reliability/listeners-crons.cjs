@@ -41,6 +41,7 @@ const source = path.resolve(__dirname, '../../src');
 let database;
 let baileysError = null;
 let mockSendError = null;
+let generateAIResponseImpl = null;
 const sentMessages = [];
 const emittedEvents = [];
 
@@ -128,6 +129,15 @@ Module._load = function (request, parent, ...rest) {
   }
   if (resolved === path.join(source, 'helpers/UpdateDeletedUserOpenTicketsStatus.ts')) {
     return { __esModule: true, default: async () => {} };
+  }
+  if (resolved === path.join(source, 'services/AIServices/AIService.ts')) {
+    return {
+      __esModule: true,
+      generateAIResponse: async options => {
+        if (generateAIResponseImpl) return generateAIResponseImpl(options);
+        return { text: 'Resposta IA padrão', transferQueue: false };
+      }
+    };
   }
   return originalLoad.call(this, request, parent, ...rest);
 };
@@ -217,9 +227,11 @@ const flushPromises = () => new Promise(resolve => setTimeout(resolve, 250));
   const Setting = load('models/Setting.ts').default;
   const UserRating = load('models/UserRating.ts').default;
   const WhatsappQueue = load('models/WhatsappQueue.ts').default;
+  const Prompt = load('models/Prompt.ts').default;
   const { map_msg } = load('utils/global.ts');
 
   const UpdateTicketService = load('services/TicketServices/UpdateTicketService.ts').default;
+  const FindOrCreateTicketService = load('services/TicketServices/FindOrCreateTicketService.ts').default;
   const { wbotMessageListener, handleRating } = load('services/WbotServices/wbotMessageListener.ts');
   const { invalidateGroupMetadataCache } = load('libs/wbot.ts');
   const wbotMonitor = load('services/WbotServices/wbotMonitor.ts').default;
@@ -781,6 +793,157 @@ const flushPromises = () => new Promise(resolve => setTimeout(resolve, 250));
     });
     await flushPromises();
     assert.equal(groupMetaCalls, 2, 'Apos invalidateGroupMetadataCache deve buscar novamente');
+  });
+
+  test('12. UpdateTicketService persiste promptId/useIntegration quando fornecidos e preserva quando omitidos', async () => {
+    const prompt = await Prompt.create({
+      name: 'Triagem Teste',
+      prompt: 'Prompt de teste',
+      voice: 'texto',
+      queueId: queue.id,
+      companyId: company.id
+    });
+    const contact = await Contact.create({ name: 'Cliente Update Prompt', number: '5567999993001', companyId: company.id });
+    const ticket = await Ticket.create({
+      contactId: contact.id,
+      companyId: company.id,
+      whatsappId: whatsapp.id,
+      queueId: queue.id,
+      status: 'pending',
+      useIntegration: true,
+      promptId: prompt.id
+    });
+
+    // Omitir promptId/useIntegration preserva estado atual
+    await UpdateTicketService({
+      ticketData: { status: 'open', userId: user.id },
+      ticketId: ticket.id,
+      companyId: company.id,
+      userId: user.id
+    });
+    await ticket.reload();
+    assert.equal(ticket.useIntegration, true, 'Omitir useIntegration deve preservar true');
+    assert.equal(ticket.promptId, prompt.id, 'Omitir promptId deve preservar valor existente');
+
+    // Passar explicitamente false/null (como em transferQueue) desliga IA
+    await UpdateTicketService({
+      ticketData: { queueId: queue.id, useIntegration: false, promptId: null },
+      ticketId: ticket.id,
+      companyId: company.id
+    });
+    await ticket.reload();
+    assert.equal(ticket.useIntegration, false, 'useIntegration=false deve ser persistido');
+    assert.equal(ticket.promptId, null, 'promptId=null deve ser persistido');
+  });
+
+  test('13. ClosedAllOpenTickets e FindOrCreateTicketService limpam promptId e useIntegration', async () => {
+    const prompt = await Prompt.create({
+      name: 'Triagem Limpeza',
+      prompt: 'Prompt de teste 2',
+      voice: 'texto',
+      queueId: queue.id,
+      companyId: company.id
+    });
+    const contact = await Contact.create({ name: 'Cliente Inatividade IA', number: '5567999993002', companyId: company.id });
+    const ticket = await Ticket.create({
+      contactId: contact.id,
+      companyId: company.id,
+      whatsappId: whatsapp.id,
+      queueId: queue.id,
+      userId: user.id,
+      status: 'open',
+      fromMe: true,
+      useIntegration: true,
+      promptId: prompt.id
+    });
+
+    await database.query(`UPDATE "Tickets" SET "updatedAt" = NOW() - INTERVAL '30 minutes' WHERE id = ${ticket.id}`);
+    await ClosedAllOpenTickets(company.id);
+    await ticket.reload();
+    assert.equal(ticket.status, 'closed');
+    assert.equal(ticket.useIntegration, false, 'ClosedAllOpenTickets deve desligar useIntegration');
+    assert.equal(ticket.promptId, null, 'ClosedAllOpenTickets deve limpar promptId');
+
+    // Simular ticket fechado que porventura ainda tinha flags residuais e reabre em < 2h
+    await ticket.update({ useIntegration: true, promptId: prompt.id, closedAt: new Date(Date.now() - 5 * 60 * 1000) });
+    const reopened = await FindOrCreateTicketService(contact, whatsapp.id, 1, company.id);
+    assert.equal(reopened.id, ticket.id);
+    assert.equal(reopened.useIntegration, false, 'Reabertura deve limpar useIntegration');
+    assert.equal(reopened.promptId, null, 'Reabertura deve limpar promptId');
+  });
+
+  test('14. verifyQueue com 1 fila + promptId chama IA sem saudacao manual junta e desliga IA ao transferir', async () => {
+    await setSetting('userRating', 'disabled');
+    await setSetting('sendGreetingMessageOneQueues', 'enabled');
+
+    const prompt = await Prompt.create({
+      name: 'Prompt Fila Unica',
+      prompt: 'Diretrizes teste',
+      voice: 'texto',
+      queueId: queue.id,
+      companyId: company.id
+    });
+    const aiQueue = await Queue.create({
+      id: 99,
+      name: 'Atendimento IA Unico',
+      color: '#123456',
+      companyId: company.id,
+      promptId: prompt.id,
+      greetingMessage: 'Saudacao manual que NAO deve sair junto com a IA'
+    });
+    const wappAi = await Whatsapp.create({
+      id: 99,
+      name: 'WPP IA Fila Unica',
+      status: 'CONNECTED',
+      companyId: company.id,
+      number: '5567999990099',
+      greetingMessage: 'Saudacao da conexao que NAO deve sair junto com a IA'
+    });
+    await WhatsappQueue.create({ whatsappId: wappAi.id, queueId: aiQueue.id });
+
+    let aiCalls = 0;
+    generateAIResponseImpl = async () => {
+      aiCalls++;
+      return {
+        text: 'Vou encaminhar seu atendimento agora.',
+        transferQueue: true,
+        queueId: queue.id,
+        summary: '*Motivo:* Teste de transferencia na 1a mensagem'
+      };
+    };
+
+    try {
+      const contact = await Contact.create({ name: 'Cliente IA Fila', number: '5567999993003', companyId: company.id });
+      const wbot = createFakeWbot({ id: wappAi.id });
+      await wbotMessageListener(wbot, company.id);
+
+      const beforeSent = sentMessages.length;
+      wbot.ev.emit('messages.upsert', {
+        type: 'notify',
+        messages: [{
+          key: { id: 'msg-ai-single-queue-1', remoteJid: `${contact.number}@s.whatsapp.net`, fromMe: false },
+          message: { conversation: 'Preciso falar com o suporte' },
+          messageTimestamp: Math.floor(Date.now() / 1000)
+        }]
+      });
+      await flushPromises();
+
+      const newSent = sentMessages.slice(beforeSent).map(m => m.payload?.text || '');
+      assert.equal(aiCalls, 1, 'Deve chamar generateAIResponse exatamente 1 vez');
+      assert.equal(
+        newSent.some(t => t.includes('Saudacao da conexao que NAO deve sair junto') || t.includes('Saudacao manual que NAO deve sair junto')),
+        false,
+        'Nao deve enviar saudacao manual junto com a resposta da IA'
+      );
+      assert.equal(newSent.some(t => t.includes('Vou encaminhar seu atendimento agora.')), true, 'Deve enviar resposta da IA');
+
+      const ticket = await Ticket.findOne({ where: { contactId: contact.id, whatsappId: wappAi.id } });
+      assert.equal(ticket.queueId, queue.id, 'Transferencia da IA deve mover para fila humana');
+      assert.equal(ticket.useIntegration, false, 'Apos transferencia na 1a mensagem, useIntegration deve ficar false');
+      assert.equal(ticket.promptId, null, 'Apos transferencia na 1a mensagem, promptId deve ficar null');
+    } finally {
+      generateAIResponseImpl = null;
+    }
   });
 
   for (const { name, fn } of tests) {

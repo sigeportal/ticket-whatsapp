@@ -187,7 +187,10 @@ const QueueModal = ({ open, onClose, queueId }) => {
 
   useEffect(() => {
     (async () => {
-      if (!queueId) return;
+      if (!queueId) {
+        setSelectedPrompt(null);
+        return;
+      }
       try {
         const { data } = await api.get(`/queue/${queueId}`);
         setQueue((prevState) => {
@@ -210,12 +213,14 @@ const QueueModal = ({ open, onClose, queueId }) => {
         orderQueue: "",
         integrationId: ""
       });
+      setSelectedPrompt(null);
     };
   }, [queueId, open]);
 
   const handleClose = () => {
     onClose();
     setQueue(initialState);
+    setSelectedPrompt(null);
   };
 
   const handleAttachmentFile = (e) => {
@@ -273,7 +278,7 @@ const QueueModal = ({ open, onClose, queueId }) => {
   };
 
   const handleChangePrompt = (e) => {
-    setSelectedPrompt(e.target.value);
+    setSelectedPrompt(e.target.value || null);
   };
 
   return (
